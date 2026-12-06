@@ -1885,6 +1885,7 @@ class EstimateAdmin(admin.ModelAdmin):
                     "include_vat",
                     "vat_percentage",
                     "deposit_percentage",
+                    "show_expected_deposit",
                     "deposit_received",
                     "payment_terms",
                     "payment_method",

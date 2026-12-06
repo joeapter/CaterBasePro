@@ -1145,10 +1145,12 @@
                         <th>{% translate 'Grand total' %}</th>
                         <td>{{ estimate.grand_total }} {{ estimate.currency }}</td>
                     </tr>
+                    {% if estimate.show_expected_deposit %}
                     <tr>
                         <th>{% translate 'Deposit' %} ({{ flat_deposit_pct }}%)</th>
                         <td>{{ flat_deposit_amount }} {{ estimate.currency }}</td>
                     </tr>
+                    {% endif %}
                     <tr>
                         <th>{% translate 'Deposit received' %}</th>
                         <td>{{ estimate.deposit_received|default_if_none:"0.00" }} {{ estimate.currency }}</td>
@@ -1212,10 +1214,12 @@
                         <th>{% translate 'Grand total' %}</th>
                         <td>{{ estimate.grand_total }} {{ estimate.currency }}</td>
                     </tr>
+                    {% if estimate.show_expected_deposit %}
                     <tr>
                         <th>{% translate 'Deposit expected' %} ({{ estimate.deposit_percentage }}%)</th>
                         <td>{{ estimate.deposit_amount }} {{ estimate.currency }}</td>
                     </tr>
+                    {% endif %}
                     <tr>
                         <th>{% translate 'Deposit received' %}</th>
                         <td>{{ estimate.deposit_received|default_if_none:"0.00" }} {{ estimate.currency }}</td>

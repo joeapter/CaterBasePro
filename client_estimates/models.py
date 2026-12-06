@@ -806,6 +806,11 @@ class Estimate(models.Model):
         default=Decimal("30.00"),
         help_text="Used to calculate deposit in the PDF summary.",
     )
+    show_expected_deposit = models.BooleanField(
+        "Show expected deposit",
+        default=True,
+        help_text="Shows the expected deposit line on the printed totals page.",
+    )
     payment_method = models.CharField(
         max_length=30,
         blank=True,
