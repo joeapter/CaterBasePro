@@ -309,6 +309,14 @@ class MenuItem(models.Model):
     )
 
     is_active = models.BooleanField(default=True)
+    awaiting_price = models.BooleanField(
+        "Awaiting price",
+        default=False,
+        help_text=(
+            "Package-only item with no price yet. Hidden from the regular estimate menu "
+            "(it can still be used in preset menus). Cleared automatically once a cost is entered."
+        ),
+    )
 
     wait_staff_instructions = models.TextField(
         blank=True,
@@ -318,8 +326,40 @@ class MenuItem(models.Model):
     def price_per_serving(self) -> Decimal:
         return (self.cost_per_serving * self.markup).quantize(Decimal("0.01"))
 
+    def save(self, *args, **kwargs):
+        # Once a price is entered the item is ready for the regular menu.
+        if self.awaiting_price and (self.cost_per_serving or Decimal("0.00")) > 0:
+            self.awaiting_price = False
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = set(update_fields) | {"awaiting_price"}
+        super().save(*args, **kwargs)
+
+    @staticmethod
+    def offerable_for(estimate=None):
+        """
+        Q filter for items that may be offered on an estimate's menu picker:
+        everything except items awaiting a price, unless that estimate already
+        uses them (e.g. through a preset menu), so saving it doesn't drop them.
+        """
+        q = models.Q(awaiting_price=False)
+        if estimate is not None and estimate.pk:
+            q |= models.Q(
+                id__in=EstimateFoodChoice.objects.filter(estimate=estimate).values("menu_item_id")
+            )
+        return q
+
     def __str__(self):
         return f"{self.name} ({self.caterer.name})"
+
+
+class AwaitingPriceMenuItem(MenuItem):
+    """Admin view of package-only menu items that still need a price."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "Menu item awaiting price"
+        verbose_name_plural = "Menu items awaiting prices"
 
 
 class MenuTemplate(models.Model):

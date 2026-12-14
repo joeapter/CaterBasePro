@@ -22,6 +22,7 @@ from .models import (
     CatererAccount,
     MenuCategory,
     MenuItem,
+    AwaitingPriceMenuItem,
     ExtraItem,
     Estimate,
     KiddushEstimate,
@@ -428,9 +429,10 @@ class MenuItemAdmin(admin.ModelAdmin):
         "cost_per_serving",
         "markup",
         "is_active",
+        "awaiting_price",
     )
     list_editable = ("sort_order_override",)
-    list_filter = ("caterer", "category", "menu_type", "is_active")
+    list_filter = ("caterer", "category", "menu_type", "is_active", "awaiting_price")
     search_fields = ("name",)
     change_list_template = "admin/menu_upload.html"
     ordering = ("category__sort_order", "category__name", "sort_order_override", "name")
@@ -440,6 +442,7 @@ class MenuItemAdmin(admin.ModelAdmin):
                 "caterer", "category", "name", "description",
                 "sort_order_override", "menu_type", "cost_per_serving",
                 "markup", "default_servings_per_person", "is_active",
+                "awaiting_price",
             ),
         }),
         ("Wait Staff", {
@@ -456,6 +459,62 @@ class MenuItemAdmin(admin.ModelAdmin):
         if not request.user.is_superuser:
             form.base_fields["caterer"].queryset = CatererAccount.objects.filter(owner=request.user)
         return form
+
+
+@admin.register(AwaitingPriceMenuItem)
+class AwaitingPriceMenuItemAdmin(admin.ModelAdmin):
+    """
+    Package-only dishes with no price yet. They stay off the regular estimate
+    menu until a cost is entered here (which clears the flag automatically).
+    """
+    list_display = ("name", "category", "description", "cost_per_serving", "markup", "used_in_presets")
+    list_editable = ("cost_per_serving", "markup")
+    list_filter = ("caterer", "category")
+    search_fields = ("name", "description")
+    ordering = ("category__sort_order", "category__name", "name")
+    fields = (
+        "caterer", "category", "name", "description", "menu_type",
+        "cost_per_serving", "markup", "default_servings_per_person",
+        "awaiting_price", "wait_staff_instructions",
+    )
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request).filter(awaiting_price=True)
+        return limit_to_user_caterer(qs.select_related("category"), request)
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if "awaiting_price" in form.base_fields:
+            form.base_fields["awaiting_price"].initial = True
+        if not request.user.is_superuser and "caterer" in form.base_fields:
+            form.base_fields["caterer"].queryset = CatererAccount.objects.filter(owner=request.user)
+        return form
+
+    def used_in_presets(self, obj):
+        names = sorted({pmi.preset_menu.name for pmi in obj.preset_uses.select_related("preset_menu") if pmi.preset_menu})
+        return ", ".join(names) or "—"
+    used_in_presets.short_description = "Preset menus"
+
+    # Access follows caterer ownership (a new proxy model has no Django
+    # permission grants yet), matching the other owner-scoped admins.
+    def has_module_permission(self, request):
+        return user_has_caterer_account(request)
+
+    def has_view_permission(self, request, obj=None):
+        if request.user.is_superuser:
+            return True
+        if obj is None:
+            return self.has_module_permission(request)
+        return obj.caterer.owner == request.user
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_view_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return self.has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return user_has_caterer_account(request)
 
 
 @admin.register(TastingAppointment)
@@ -1645,6 +1704,7 @@ class EstimateAdminForm(forms.ModelForm):
         if caterer:
             menu_qs = (
                 MenuItem.objects.filter(
+                    MenuItem.offerable_for(self.instance),
                     caterer=caterer,
                     is_active=True,
                     menu_type=menu_type,

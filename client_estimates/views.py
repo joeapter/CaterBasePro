@@ -1708,6 +1708,7 @@ def _serialize_estimate_builder_payload(request, user, estimate, access_map=None
 
     menu_items = list(
         MenuItem.objects.filter(
+            MenuItem.offerable_for(estimate),
             caterer_id=estimate.caterer_id,
             is_active=True,
             menu_type=estimate.estimate_type,

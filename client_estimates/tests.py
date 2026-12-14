@@ -1699,3 +1699,100 @@ class EventScheduleTests(TestCase):
         self.client.force_login(self.other_user)
         self.assertEqual(self.client.get(self.editor_url).status_code, 403)
         self.assertEqual(self.client.get(self.print_url).status_code, 403)
+
+
+class AwaitingPriceMenuItemTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.user = user_model.objects.create_user(
+            username="owner@example.com",
+            email="owner@example.com",
+            password="secret123",
+            is_staff=True,
+        )
+        self.caterer = CatererAccount.objects.create(name="Owner Catering", owner=self.user)
+        self.mains = MenuCategory.objects.create(caterer=self.caterer, name="Mains")
+        self.regular = MenuItem.objects.create(
+            caterer=self.caterer, category=self.mains, name="Regular Schnitzel",
+            cost_per_serving=Decimal("10.00"),
+        )
+        self.pending = MenuItem.objects.create(
+            caterer=self.caterer, category=self.mains, name="Package Only Fesenjan",
+            cost_per_serving=Decimal("0.00"), awaiting_price=True,
+        )
+        self.blank_estimate = Estimate.objects.create(
+            caterer=self.caterer, customer_name="Blank", estimate_number=5001, guest_count=10,
+        )
+        self.package_estimate = Estimate.objects.create(
+            caterer=self.caterer, customer_name="Package", estimate_number=5002, guest_count=10,
+        )
+        EstimateFoodChoice.objects.create(
+            estimate=self.package_estimate, menu_item=self.pending, included=True,
+            meal_name=self.package_estimate.default_meal_name(),
+        )
+
+    def _offerable(self, estimate):
+        return set(
+            MenuItem.objects.filter(MenuItem.offerable_for(estimate), caterer=self.caterer)
+            .values_list("name", flat=True)
+        )
+
+    def test_awaiting_price_items_are_hidden_unless_already_on_the_estimate(self):
+        self.assertEqual(self._offerable(self.blank_estimate), {"Regular Schnitzel"})
+        self.assertEqual(
+            self._offerable(self.package_estimate),
+            {"Regular Schnitzel", "Package Only Fesenjan"},
+        )
+        self.assertEqual(self._offerable(None), {"Regular Schnitzel"})
+
+    def test_entering_a_cost_clears_the_flag(self):
+        self.pending.cost_per_serving = Decimal("12.00")
+        self.pending.save(update_fields=["cost_per_serving"])
+        self.pending.refresh_from_db()
+        self.assertFalse(self.pending.awaiting_price)
+        self.assertIn("Package Only Fesenjan", self._offerable(self.blank_estimate))
+
+    def test_admin_estimate_checklist_hides_awaiting_items(self):
+        self.client.force_login(self.user)
+        blank = self.client.get(
+            reverse("admin:client_estimates_estimate_change", args=[self.blank_estimate.id])
+        )
+        self.assertEqual(blank.status_code, 200)
+        self.assertContains(blank, "Regular Schnitzel")
+        self.assertNotContains(blank, "Package Only Fesenjan")
+
+        package = self.client.get(
+            reverse("admin:client_estimates_estimate_change", args=[self.package_estimate.id])
+        )
+        self.assertEqual(package.status_code, 200)
+        self.assertContains(package, "Package Only Fesenjan")
+
+    def test_awaiting_prices_admin_lists_only_flagged_items(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("admin:client_estimates_awaitingpricemenuitem_changelist"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Package Only Fesenjan")
+        self.assertNotContains(response, "Regular Schnitzel")
+
+    def test_mobile_builder_hides_awaiting_items(self):
+        login = self.client.post(
+            reverse("xpenz_mobile_login"),
+            data=json.dumps({"username": "owner@example.com", "password": "secret123"}),
+            content_type="application/json",
+        )
+        token = login.json()["token"]
+
+        def names(estimate):
+            response = self.client.get(
+                reverse("xpenz_estimate_builder", args=[estimate.id]),
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+            self.assertEqual(response.status_code, 200)
+            return {
+                item["name"]
+                for cat in response.json()["catalog"]["menu_categories"]
+                for item in cat["items"]
+            }
+
+        self.assertEqual(names(self.blank_estimate), {"Regular Schnitzel"})
+        self.assertEqual(names(self.package_estimate), {"Regular Schnitzel", "Package Only Fesenjan"})
